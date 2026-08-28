@@ -128,6 +128,60 @@ def read_el_mat(filename, nel):
     return material_ids, params_list, para_active
 
 
+def read_elsets(filename):
+    """Read the *elset blocks from an element-set file, keyed by elset name.
+
+    The name is the token following the leading '*' (e.g. '*elset_el_x1'
+    -> 'elset_el_x1'). Material parameters are not read here -- they come from
+    the YAML and are matched to these names in build_material_arrays.
+    """
+    lines = read_with_includes(filename)
+    lines = remove_comments(lines)
+
+    elset = {}
+    i = 0
+    while i < len(lines):
+        line = lines[i].strip()
+        if line.lower().startswith("*elset"):
+            name = line[1:].strip()
+            current_elset = []
+            i += 1
+            while i < len(lines) and not lines[i].strip().startswith("*"):
+                nums = re.findall(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", lines[i])
+                current_elset.extend(map(int, nums))
+                i += 1
+            elset[name] = onp.array(current_elset, dtype=int)
+            continue
+        i += 1
+    return elset
+
+
+def build_material_arrays(elset, mat_keys, mat_params, nel):
+    """Map per-elset material parameters onto per-element arrays.
+
+    elset      : dict {elset_name: element ids} from read_elsets.
+    mat_keys   : ordered list of elset names; a name's position in this list
+                 is the integer material id used by the solver's lax.switch.
+    mat_params : dict {elset_name: 1D param sequence}.
+    """
+    missing = [k for k in mat_keys if k not in elset]
+    if missing:
+        raise KeyError(f"materials reference unknown element sets: {missing}; "
+                       f"available in element_set file: {sorted(elset)}")
+
+    material_ids = np.zeros(nel, dtype=int)
+    param_len = max(len(p) for p in mat_params.values())
+    params_list = np.zeros((nel, param_len), dtype=float)
+
+    for mat_idx, name in enumerate(mat_keys):
+        p = onp.asarray(mat_params[name], dtype=float)
+        for e in elset[name].astype(int):
+            material_ids = material_ids.at[e - 1].set(mat_idx)
+            params_list = params_list.at[e - 1, :len(p)].set(p)
+
+    return material_ids, params_list
+
+
 def read_disp_bc(bc_filename):
     lines = read_with_includes(bc_filename)
     lines = remove_comments(lines)
@@ -233,46 +287,53 @@ def compute_t12(strain_rate):
         operand=strain_rate
     )
     
-def gen_extra_info(nel, npt, problem, dofs, dofs_old0, sigma_old):
-    sf, m, optimal_length, sp, t1, t2, max_strain_rate = problem.para_active
+def gen_extra_info(nel, npt, problem, dofs, dofs_old0, sigma_old, current_sigma2_global):
+    # The active fiber machinery below is only needed by
+    # mat_3d_fiber_reinforce_active. When no material uses it, para_active is
+    # None: return zeroed extra_info (unused by other materials) and pass the
+    # sigma state through unchanged.
+    if problem.para_active is None:
+        return np.zeros((nel, 16), dtype=np.float64), sigma_old
 
+    sf, m, optimal_length, sp, _, _, max_strain_rate = problem.para_active
 
-    extra_info = np.zeros((nel, 15), dtype=np.float64)  
+    extra_info = np.zeros((nel, 16), dtype=np.float64)  # index 15: current_sigma2
     nmaterial = np.max(problem.material_ids)+1
-    if len(problem.params_list[0])>=6:     
-        for i in range(nmaterial):  
-            irow = np.argmax(problem.material_ids == i) 
+    if len(problem.params_list[0])>=6:
+        for i in range(nmaterial):
+            irow = np.argmax(problem.material_ids == i)
             mask = problem.material_ids == i
             param = problem.params_list[irow]
-            nn1, nn2 = int(param[4])-1, int(param[5])-1  
-            if nn1 < 0 or nn2 < 0 or nn1 > npt - 1 or nn2 > npt - 1:  
-                extra_info_row = np.zeros((1, 15), dtype=np.float64) 
+            nn1, nn2 = int(param[4])-1, int(param[5])-1
+            if nn1 < 0 or nn2 < 0 or nn1 > npt - 1 or nn2 > npt - 1:
+                extra_info_row = np.zeros((1, 16), dtype=np.float64)
             else:
                 sol_list = problem.unflatten_fn_sol_list(dofs)
                 sol_old_list = problem.unflatten_fn_sol_list(dofs_old0)
                 L0 = np.linalg.norm(problem.fes[0].mesh.points[nn1, :] - problem.fes[0].mesh.points[nn2, :])
                 Lcurrent = np.linalg.norm(sol_list[0][nn1] + problem.fes[0].mesh.points[nn1, :] - sol_list[0][nn2] - problem.fes[0].mesh.points[nn2, :])
                 Ltemp    = np.linalg.norm(sol_old_list[0][nn1] + problem.fes[0].mesh.points[nn1, :] - sol_old_list[0][nn2] - problem.fes[0].mesh.points[nn2, :])
-                strain_rate = (Lcurrent- Ltemp)/L0/problem.time_dt 
-                
-                normalized_strain_rate = strain_rate/max_strain_rate 
+                strain_rate = (Lcurrent- Ltemp)/L0/problem.time_dt
+
+                normalized_strain_rate = strain_rate/max_strain_rate
                 sigma_TV = compute_sigma_TV(normalized_strain_rate, sp)
                 current_strain = Lcurrent / L0
                 sigma_TL = np.exp(-((current_strain- optimal_length)/sf)**2) + m*current_strain
                 sigma_CE_t = sigma_TL * sigma_TV
-                t1, t2 = compute_t12(strain_rate)   
-                y_next = rk4_step(ode_system, sigma_old, problem.time_current, problem.time_dt, sigma_CE_t, t1, t2)  
-                
+                t1, t2 = compute_t12(strain_rate)
+                y_next = rk4_step(ode_system, sigma_old, problem.time_current, problem.time_dt, sigma_CE_t, t1, t2)
+
 
                 extra_info_row = np.concatenate([
-                    np.array([problem.time_current]),  
-                    problem.fes[0].mesh.points[nn1, :], 
-                    problem.fes[0].mesh.points[nn2, :], 
-                    sol_list[0][nn1] + problem.fes[0].mesh.points[nn1, :],  
-                    sol_list[0][nn2] + problem.fes[0].mesh.points[nn2, :],  
-                    np.array([strain_rate]),   
-                    np.array([y_next[1]])      
-                ])       
+                    np.array([problem.time_current]),
+                    problem.fes[0].mesh.points[nn1, :],
+                    problem.fes[0].mesh.points[nn2, :],
+                    sol_list[0][nn1] + problem.fes[0].mesh.points[nn1, :],
+                    sol_list[0][nn2] + problem.fes[0].mesh.points[nn2, :],
+                    np.array([strain_rate]),
+                    np.array([y_next[1]]),
+                    np.array([current_sigma2_global]),  # index 15
+                ])
             extra_info = np.where(mask[:, None], extra_info_row, extra_info)
     return extra_info, y_next
 

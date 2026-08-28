@@ -1,0 +1,11 @@
+
+
+jisuji:
+  input_folder:          case_spike_response
+  arrive_times:          arrive_times_bengalese.inp
+  spike_related_input:   spike_related_input_benga.dat
+
+outputs:
+  path_res:              case_spike_response
+  file_prefix:           be_
+  time_format:           .2f

@@ -19697,15 +19697,5 @@
  19692,  
  19693,  
  19694,
-*mat1  (E and poisson ratio for linear)
-100.0  0.45
-*mat2  (E and poisson ratio for linear)
-100.0  0.45
-*matmus (C10, D1, k1, k2,  nodes two ends, level, max stress, fiber density)
-2.917  0.01714  0.877  19.48   4462  2681   0.0  7.42   1060
-*activeparameter
-0.329   0.00    1.0   0.17   1.0    1.0   0.0336
-
-** sf, m, optimal_length, sp, t1, t2 [s], max strain rate
 
 

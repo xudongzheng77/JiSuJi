@@ -1,0 +1,11 @@
+
+
+jisuji:
+  input_folder:          case_spike_response
+  arrive_times:          arrive_times_wil.inp
+  spike_related_input:   spike_related_input_wil.dat
+
+outputs:
+  path_res:              case_spike_response
+  file_prefix:           wil_
+  time_format:           .2f

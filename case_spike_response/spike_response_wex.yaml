@@ -1,0 +1,11 @@
+
+
+jisuji:
+  input_folder:          case_spike_response
+  arrive_times:          arrive_times_wex.inp
+  spike_related_input:   spike_related_input_wex.dat
+
+outputs:
+  path_res:              case_spike_response
+  file_prefix:           wex_
+  time_format:           .2f

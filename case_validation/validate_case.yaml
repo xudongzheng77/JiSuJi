@@ -1,0 +1,63 @@
+
+geometry:
+  cell_type:        tetra
+  mesh_file:        case_validation/inputs/single_muscle_geo20k.inp
+
+element sets:
+  element_set:      case_validation/inputs/single_muscle_el_mat.inp
+
+materials:
+# each key is an element-set name from the element_set file (the *elset_* blocks)
+  elset_el_x1:
+    model:  mat_3d_linear
+    params: [100.0, 0.45]                 # E, poisson ratio
+  elset_el_x2:
+    model:  mat_3d_linear
+    params: [100.0, 0.45]                 # E, poisson ratio
+
+  # --- user-defined material example -------------------------------------
+  # Write the energy_density directly as an expression in terms of `params`
+  # (params[0], params[1], ...) and these convenience names:
+  #   F, C, J, I1, I2, I3  (and u_grad, np for jax.numpy if you need them).
+  # Stress is obtained automatically by differentiating this energy.
+  # The expression below is identical to mat_3d_neo_hookean:
+  #
+  # elset_el_x2:
+  #   model:  user_defined
+  #   params: [2.917, 0.01714]            # C10, D1
+  #   energy_density: >
+  #     params[0]*(J**(-2./3.)*I1 - 3.) + 1./params[1]*(J - 1.)**2.
+  #
+  # -----------------------------------------------------------------------
+  # example of built-in neo hookean material:
+  # elset_el_mus:
+    # model:  mat_3d_neo_hookean
+    # params: [2.91, 0.017]  
+ 
+  elset_el_mus:          
+    model:  mat_3d_fiber_reinforce_active
+    params: [2.917, 0.01714, 0.877, 19.48, 4462, 2681, 0.0, 7.42, 1060]   # C10, D1, k1, k2, nodes two ends, level, max stress, fiber density
+    active_parameter: [0.329, 0.00, 1.0, 0.17, 1.0, 1.0, 0.0336]          # sf, m, optimal_length, sp, t1, t2, max strain rate
+
+  JISUJI_related_inputs:  case_validation/inputs
+  # will read spike_related_input.dat and spike_timing.dat from the above folder
+
+
+boundary conditions:
+  displacement_boundary_condition:      case_validation/inputs/single_muscle_bc.inp
+  node_set_loading: nset_nx2
+
+
+outputs:
+  path_res:         case_validation/res
+  debug_file:       debug.txt
+
+
+solver:
+  ele_type:   TET4
+  time_total: 0.05
+  time_dt:    0.05
+  ndump:      1
+  density:    1.0
+  eta_s:      0.1
+  eta_v:      0.1

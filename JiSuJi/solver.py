@@ -436,7 +436,15 @@ def solver(problem, solver_options={}):
         for fe in problem.fes:
             fe.update_Dirichlet_boundary_conditions_amp(problem.time_current)
 
-        extra_info, y_next = gen_extra_info(nel, npt, problem, dofs, dofs_old0, sigma_old) 
+        if problem.alevel is not None:
+            current_sigma2 = float(onp.interp(
+                float(problem.time_current),
+                onp.array(problem.alevel[:, 0]),
+                onp.array(problem.alevel[:, 1]),
+            ))
+        else:
+            current_sigma2 = 0.0
+        extra_info, y_next = gen_extra_info(nel, npt, problem, dofs, dofs_old0, sigma_old, current_sigma2)
         sigma_old = y_next
 
 
@@ -492,7 +500,7 @@ def solver(problem, solver_options={}):
             nel = problem.num_cells
             element_ids = np.arange(nel, dtype=np.int32)
             cells_sol_flat_temp = np.zeros((nel, 12)) 
-
+ 
             
             stress_func = problem.get_tensor_map()
             logger.debug(f"calculate PK1 \n")
@@ -503,14 +511,14 @@ def solver(problem, solver_options={}):
             PK1_all = stress_fn(u_grads, element_ids, extra_info, cells_sol_flat_temp)
             t_PK1_1= time.time()
             logger.info(f"calculate PK1 {t_PK1_1-t_PK1_0} [s]") 
-
-
+ 
+ 
             def PK1_to_Cauchy(P, u_grad):          
                 dim = 3
                 F = u_grad + np.eye(dim)
                 J = np.linalg.det(F)
                 return (P @ F.T) / J
-
+ 
             PK1_to_Cauchy_vmap = jax.vmap(PK1_to_Cauchy, in_axes=(0, 0))
             Cauchy_all = PK1_to_Cauchy_vmap(PK1_all, u_grads)
             vtk_path = f"{problem.dir_res}/res_C_{ntime:05d}.plt"

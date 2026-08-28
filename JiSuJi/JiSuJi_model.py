@@ -15,8 +15,16 @@ def read_info_dat(filename):
             values.append(float(parts[1]))  
     return np.array(values)
 
-def simulate_spikes(tmax, h, spike_arrive, spike_end, dt, tau3, tau4, tref, R):
+def simulate_spikes(tmax, h, spike_arrive, spike_end, tau3, tau4, tref, R):
     nspikes = spike_arrive.shape[0]  
+    
+    if nspikes == 1:
+        dt = np.array([0.0])
+    else:
+        dt = np.diff(spike_arrive)
+        dt = np.concatenate([np.array([0.0]), dt])
+
+
     nsteps = int(tmax / h) + 1
 
     t = np.arange(nsteps) * h
@@ -31,8 +39,13 @@ def simulate_spikes(tmax, h, spike_arrive, spike_end, dt, tau3, tau4, tref, R):
     aa = aa.at[0].set(1.0)
 
     for j in range(1, nspikes):
-        c_amp = c_amp.at[j].set(aa[j-1]*(1.0 - np.exp(-dt[j] / tau3))) 
-        c_recover = c_recover.at[j].set(np.maximum((dt[j] - tref) / tau4, 0.0)) 
+        if j == 0:
+            c_amp[j] = 1.0
+            c_recover[j] = 0.0
+            aa[j] = 1.0
+        else:
+            c_amp = c_amp.at[j].set(aa[j-1]*(1.0 - np.exp(-dt[j] / tau3))) 
+            c_recover = c_recover.at[j].set(np.maximum((dt[j] - tref) / tau4, 0.0)) 
         aa = aa.at[j].set(np.minimum(c_amp[j] + c_recover[j], 1.0))  
         
 
@@ -102,21 +115,20 @@ def run_simulation_RK4(t, x1, x2, force, k, k1, k2, k0, T0, q, A, Fm, tau1, tau2
 #     return np.array([f, g, m])
 
 
-def JisuJi(path):
-    filepath = os.path.join(path, "spike_related_input.dat")
+def JisuJi(path, spike_input_file="spike_related_input.dat"):
+    filepath = os.path.join(path, spike_input_file)
     a = read_info_dat(filepath)
     k1, k2, T0, A, Fm, tau1, tau2, tau3, tau4, pulse_width, R, k0, q, latent_period, tref, h, tmax= a[:17]
     tmin = 0.0
 
     filepath = os.path.join(path, "spike_timing.dat")
-    spike_arrive_time = np.array(onp.loadtxt(filepath))
+    spike_arrive_time = np.array(onp.loadtxt(filepath, ndmin=1))
 
     spike_arrive = spike_arrive_time + latent_period
     spike_end = spike_arrive + pulse_width
-    dt = np.diff(spike_arrive)    
-    dt = np.concatenate([np.array([0.0]), dt])     
 
-    t, k = simulate_spikes(tmax, h, spike_arrive, spike_end, dt, tau3, tau4, tref, R)
+
+    t, k = simulate_spikes(tmax, h, spike_arrive, spike_end, tau3, tau4, tref, R)
 
     ntemp_input_spikes=int(tmax/h) +1
     x1 = onp.zeros(ntemp_input_spikes)
@@ -170,7 +182,7 @@ def mat_3d_fiber_reinforce(u_grad, params, ex_info, element_id, cell_sol_flat):
 
 
 
-def mat_3d_fiber_reinforce_active(u_grad, params, alevel, ex_info, element_id, cell_sol_flat):
+def mat_3d_fiber_reinforce_active(u_grad, params, ex_info, element_id, cell_sol_flat):
 
     energy_fn = lambda u: energy_density_fiber_reinforce(u, params, ex_info, element_id)
     stress = jax.grad(energy_fn)(u_grad)  
@@ -179,25 +191,22 @@ def mat_3d_fiber_reinforce_active(u_grad, params, alevel, ex_info, element_id, c
     I = np.eye(dim)
     F = u_grad + I
 
-    t = alevel[:, 0]
-    alevel01range = alevel[:, 1]
-
-    current_time = ex_info[0]
-    x1_0 = ex_info[1:4]   
+    x1_0 = ex_info[1:4]
     x2_0 = ex_info[4:7]
-    x1_1 = ex_info[7:10]  
+    x1_1 = ex_info[7:10]
     x2_1 = ex_info[10:13]
-    
+
     L_ref = np.linalg.norm(x2_0 - x1_0)
     L_current = np.linalg.norm(x2_1 - x1_1)
     current_strain = L_current / L_ref
-    
-    sigma2= ex_info[14]  
-     
-   
-    current_sigma2 = np.interp(current_time, t, alevel01range)
 
-    active_stress_magnitude = current_sigma2  * sigma2
+    sigma2 = ex_info[14]
+    # ex_info[15]: activation pre-interpolated once per timestep in gen_extra_info.
+    # np.interp(t, alevel[:,0], alevel[:,1]) inside vmap created an (nel, T)
+    # intermediate, causing O(nel * T) peak memory.
+    current_sigma2 = ex_info[15]
+
+    active_stress_magnitude = current_sigma2 * sigma2
 
     direction = x2_1 - x1_1
     fiber = direction / np.linalg.norm(direction)       
